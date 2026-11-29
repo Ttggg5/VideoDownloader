@@ -7,7 +7,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.view.WindowManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
@@ -42,6 +45,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -53,6 +59,9 @@ class MainActivity : AppCompatActivity() {
 
     private val tabs = mutableListOf<Tab>()
     private var currentIndex = 0
+    /** A video (or other element) shown full screen by the page, if any. */
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private val currentTab get() = tabs[currentIndex]
 
     private var barHidden = false
@@ -125,6 +134,20 @@ class MainActivity : AppCompatActivity() {
         web.evaluateJavascript(js) { result ->
             val href = runCatching { org.json.JSONTokener(result).nextValue() as? String }.getOrNull()
             onResult(href?.takeIf { it.isNotBlank() })
+        }
+    }
+
+    /**
+     * Run [showMenu] unless the press is on a video thumbnail that plays a
+     * preview while held: opening a sheet would cancel the touch and stop it.
+     */
+    private fun unlessPreview(web: WebView, tab: Tab, showMenu: () -> Unit) {
+        @Suppress("DEPRECATION")
+        val scale = web.scale.takeIf { it > 0f } ?: resources.displayMetrics.density
+        val x = tab.lastTouchX / scale
+        val y = tab.lastTouchY / scale
+        web.evaluateJavascript(MediaScanJs.previewCheck(x, y)) { result ->
+            if (result != "true") showMenu()
         }
     }
 
@@ -432,6 +455,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectTab(index: Int) {
         if (index !in tabs.indices) return
+        exitFullscreen()
         tabs.firstOrNull { it.webView.parent === binding.webContainer }?.let { capturePreview(it) }
         currentIndex = index
         currentTab.pendingUrl?.let { url ->
@@ -954,6 +978,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                enterFullscreen(view, callback, tab)
+            }
+
+            override fun onHideCustomView() {
+                exitFullscreen()
+            }
+
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -990,17 +1022,17 @@ class MainActivity : AppCompatActivity() {
             when (hit.type) {
                 // extra is the href of the link under this exact press.
                 WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
-                    if (!extra.isNullOrBlank()) showLinkMenu(extra, null)
+                    unlessPreview(web, tab) { if (!extra.isNullOrBlank()) showLinkMenu(extra, null) }
                     true
                 }
                 // extra is the image's src; the link around it must be looked up.
                 WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                    resolveImageLink(web, tab, extra)
+                    unlessPreview(web, tab) { resolveImageLink(web, tab, extra) }
                     true
                 }
                 // A plain image (not inside a link).
                 WebView.HitTestResult.IMAGE_TYPE -> {
-                    if (!extra.isNullOrBlank()) showLinkMenu(null, extra)
+                    unlessPreview(web, tab) { if (!extra.isNullOrBlank()) showLinkMenu(null, extra) }
                     true
                 }
                 else -> false
@@ -1091,6 +1123,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    fullscreenView != null -> exitFullscreen()
                     binding.findBar.visibility == View.VISIBLE -> closeFindBar()
                     leaveStartPage() -> Unit
                     currentTab.webView.canGoBack() -> currentTab.webView.goBack()
@@ -1245,6 +1278,57 @@ class MainActivity : AppCompatActivity() {
     /** Scan the rendered DOM for <video>/<source> elements after the page settles. */
     private fun injectScanner(view: WebView?) {
         view?.evaluateJavascript(MediaScanJs.SCRIPT, null)
+        view?.evaluateJavascript(MediaScanJs.HOVER_JS, null)
+    }
+
+    // ----------------------------------------------------------- full screen
+
+    private fun enterFullscreen(view: View?, callback: WebChromeClient.CustomViewCallback?, tab: Tab) {
+        if (view == null) return
+        if (fullscreenView != null) {
+            callback?.onCustomViewHidden()
+            return
+        }
+        fullscreenView = view
+        fullscreenCallback = callback
+        val decor = window.decorView as FrameLayout
+        view.setBackgroundColor(Color.BLACK)
+        (view.parent as? ViewGroup)?.removeView(view)
+        decor.addView(
+            view,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        WindowInsetsControllerCompat(window, decor).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Wide videos go landscape, like Chrome.
+        val js = "(function(){var f=document.fullscreenElement||document.webkitFullscreenElement;" +
+            "var v=f?(f.tagName==='VIDEO'?f:f.querySelector('video')):null;" +
+            "if(!v){var a=document.querySelectorAll('video');for(var i=0;i<a.length;i++){if(!a[i].paused){v=a[i];break;}}}" +
+            "return v&&v.videoWidth?(v.videoWidth/v.videoHeight):0;})()"
+        tab.webView.evaluateJavascript(js) { result ->
+            if (fullscreenView !== view) return@evaluateJavascript
+            val ratio = result?.toDoubleOrNull() ?: 0.0
+            requestedOrientation = if (ratio == 0.0 || ratio > 1.0) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            }
+        }
+    }
+
+    private fun exitFullscreen() {
+        val view = fullscreenView ?: return
+        fullscreenView = null
+        (view.parent as? ViewGroup)?.removeView(view)
+        WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val cb = fullscreenCallback
+        fullscreenCallback = null
+        cb?.onCustomViewHidden()
     }
 
     /** Videos detected on the current page, as a bottom sheet. */
@@ -1848,6 +1932,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        exitFullscreen()
         pendingClosed.forEach { it.webView.destroy() }
         pendingClosed.clear()
         tabs.forEach { it.webView.destroy() }
