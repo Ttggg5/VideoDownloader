@@ -34,6 +34,9 @@ class SettingsActivity : AppCompatActivity() {
         // General
         row(R.id.optLanguage) { showLanguageDialog() }
         switch(R.id.optRestore, R.id.optRestoreSwitch, "restore_tabs", true)
+        switch(R.id.optGestureSwipe, R.id.optGestureSwipeSwitch, "gesture_toolbar_swipe", true)
+        switch(R.id.optGestureHold, R.id.optGestureHoldSwitch, "gesture_long_press", true)
+        switch(R.id.optGestureVideo, R.id.optGestureVideoSwitch, "gesture_video", true)
         row(R.id.optSearch) { showSearchEngineDialog() }
 
         // Browsing

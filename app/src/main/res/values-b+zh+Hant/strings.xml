@@ -186,4 +186,17 @@
     <string name="home">首頁</string>
     <string name="add_to_speed_dial">新增到快速撥號</string>
     <string name="added_to_speed_dial">已新增到快速撥號</string>
+    <string name="section_gestures">手勢</string>
+    <string name="gesture_swipe">工具列滑動</string>
+    <string name="gesture_swipe_hint">左右滑動工具列切換分頁，向上滑動查看所有分頁</string>
+    <string name="gesture_hold">長按快捷操作</string>
+    <string name="gesture_hold_hint">長按上一頁或下一頁查看記錄，長按分頁按鈕執行分頁操作，長按網址列複製或貼上</string>
+    <string name="gesture_video">全螢幕影片手勢</string>
+    <string name="gesture_video_hint">左側上下滑動調整亮度，右側調整音量；輕觸兩下兩側倒轉或快轉 10 秒</string>
+    <string name="tab_history">此分頁的瀏覽記錄</string>
+    <string name="paste_and_go">貼上並前往</string>
+    <string name="brightness_value">亮度 %1$d%%</string>
+    <string name="volume_value">音量 %1$d%%</string>
+    <string name="seek_back">−10 秒</string>
+    <string name="seek_forward">+10 秒</string>
 </resources>

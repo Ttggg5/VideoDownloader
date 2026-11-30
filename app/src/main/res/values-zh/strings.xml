@@ -186,4 +186,17 @@
     <string name="home">主页</string>
     <string name="add_to_speed_dial">添加到快速拨号</string>
     <string name="added_to_speed_dial">已添加到快速拨号</string>
+    <string name="section_gestures">手势</string>
+    <string name="gesture_swipe">工具栏滑动</string>
+    <string name="gesture_swipe_hint">左右滑动工具栏切换标签页，向上滑动查看全部标签页</string>
+    <string name="gesture_hold">长按快捷操作</string>
+    <string name="gesture_hold_hint">长按后退或前进查看历史记录，长按标签页按钮执行标签操作，长按地址栏复制或粘贴</string>
+    <string name="gesture_video">全屏视频手势</string>
+    <string name="gesture_video_hint">左侧上下滑动调节亮度，右侧调节音量；双击两侧快退或快进 10 秒</string>
+    <string name="tab_history">此标签页的历史记录</string>
+    <string name="paste_and_go">粘贴并前往</string>
+    <string name="brightness_value">亮度 %1$d%%</string>
+    <string name="volume_value">音量 %1$d%%</string>
+    <string name="seek_back">−10 秒</string>
+    <string name="seek_forward">+10 秒</string>
 </resources>

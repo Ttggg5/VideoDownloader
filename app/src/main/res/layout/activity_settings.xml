@@ -178,6 +178,74 @@
 
             <TextView
                 style="@style/OptionSectionHeader"
+                android:text="@string/section_gestures" />
+
+            <LinearLayout style="@style/OptionSection">
+
+                <LinearLayout
+                    android:id="@+id/optGestureSwipe"
+                    style="@style/OptionRow">
+
+                    <ImageView style="@style/OptionIcon" android:src="@drawable/ic_tab_switch" />
+
+                    <LinearLayout style="@style/OptionText">
+
+                        <TextView style="@style/OptionLabel" android:text="@string/gesture_swipe" />
+
+                        <TextView style="@style/OptionValue" android:text="@string/gesture_swipe_hint" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/optGestureSwipeSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="false"
+                        android:focusable="false" />
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/optGestureHold"
+                    style="@style/OptionRow">
+
+                    <ImageView style="@style/OptionIcon" android:src="@drawable/ic_history" />
+
+                    <LinearLayout style="@style/OptionText">
+
+                        <TextView style="@style/OptionLabel" android:text="@string/gesture_hold" />
+
+                        <TextView style="@style/OptionValue" android:text="@string/gesture_hold_hint" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/optGestureHoldSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="false"
+                        android:focusable="false" />
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/optGestureVideo"
+                    style="@style/OptionRow">
+
+                    <ImageView style="@style/OptionIcon" android:src="@drawable/ic_play" />
+
+                    <LinearLayout style="@style/OptionText">
+
+                        <TextView style="@style/OptionLabel" android:text="@string/gesture_video" />
+
+                        <TextView style="@style/OptionValue" android:text="@string/gesture_video_hint" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/optGestureVideoSwitch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="false"
+                        android:focusable="false" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                style="@style/OptionSectionHeader"
                 android:text="@string/section_privacy" />
 
             <LinearLayout style="@style/OptionSection">

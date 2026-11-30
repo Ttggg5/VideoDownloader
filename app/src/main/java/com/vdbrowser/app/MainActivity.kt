@@ -53,6 +53,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.vdbrowser.app.databinding.ActivityMainBinding
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -83,6 +84,10 @@ class MainActivity : AppCompatActivity() {
 
     // User options (persisted in the "settings" SharedPreferences).
     private var minSizeBytes = 0L
+    private var gestureSwipe = true
+    private var gestureHold = true
+    private var gestureVideo = true
+    private var videoGestures: VideoGestureLayer? = null
     private var desktopMode = false
     private var searchEngine = "google"
     private var textZoom = 100
@@ -1103,6 +1108,14 @@ class MainActivity : AppCompatActivity() {
             if (currentTab.webView.canGoForward()) currentTab.webView.goForward()
         }
         binding.btnTabs.setOnClickListener { showTabSwitcher() }
+        binding.btnBack.setOnLongClickListener { gestureHold.also { if (it) showTabHistory() } }
+        binding.btnForward.setOnLongClickListener { gestureHold.also { if (it) showTabHistory() } }
+        binding.btnTabs.setOnLongClickListener { gestureHold.also { if (it) showTabActions(binding.btnTabs) } }
+        binding.urlBar.setOnLongClickListener {
+            val use = gestureHold && !binding.urlBar.hasFocus()
+            if (use) showAddressActions()
+            use
+        }
         binding.btnMenu.setOnClickListener { showOverflowMenu() }
         binding.btnDownloads.root.setOnClickListener { showMediaSheet() }
         binding.btnDownloads.root.setOnLongClickListener { openDownloadsPage(); true }
@@ -1314,10 +1327,16 @@ class MainActivity : AppCompatActivity() {
         val decor = window.decorView as FrameLayout
         view.setBackgroundColor(Color.BLACK)
         (view.parent as? ViewGroup)?.removeView(view)
-        decor.addView(
-            view,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        )
+        val full = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        if (gestureVideo) {
+            val layer = VideoGestureLayer(this, window) { seconds -> seekVideo(tab, seconds) }
+            layer.addView(view, full)
+            layer.attachPill()
+            decor.addView(layer, FrameLayout.LayoutParams(full))
+            videoGestures = layer
+        } else {
+            decor.addView(view, full)
+        }
         WindowInsetsControllerCompat(window, decor).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
@@ -1339,10 +1358,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Skip the page's playing video by [seconds]. */
+    private fun seekVideo(tab: Tab, seconds: Int) {
+        val js = "(function(){var f=document.fullscreenElement||document.webkitFullscreenElement;" +
+            "var v=f?(f.tagName==='VIDEO'?f:f.querySelector('video')):null;" +
+            "if(!v){var a=document.querySelectorAll('video');for(var i=0;i<a.length;i++){if(!a[i].paused){v=a[i];break;}}" +
+            "if(!v&&a.length)v=a[0];}" +
+            "if(v){var t=v.currentTime+($seconds);if(v.duration)t=Math.min(t,v.duration-0.1);v.currentTime=Math.max(0,t);}})()"
+        tab.webView.evaluateJavascript(js, null)
+    }
+
     private fun exitFullscreen() {
         val view = fullscreenView ?: return
         fullscreenView = null
         (view.parent as? ViewGroup)?.removeView(view)
+        videoGestures?.let { layer ->
+            layer.reset()
+            (layer.parent as? ViewGroup)?.removeView(layer)
+        }
+        videoGestures = null
         WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -1438,6 +1472,169 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    // -------------------------------------------------------------- gestures
+
+    private var swipeTracking = false
+    private var swipeClaim = 0          // 0 none, 1 horizontal, 2 up
+    private var swipeDownX = 0f
+    private var swipeDownY = 0f
+
+    /** The view that responds to toolbar swipes: the bottom bar, or the address pill. */
+    private fun swipeTarget(): View = binding.bottomBar ?: binding.urlPill
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (handleToolbarSwipe(ev)) return true
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun handleToolbarSwipe(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swipeClaim = 0
+                swipeTracking = false
+                if (!gestureSwipe || fullscreenView != null || binding.urlBar.hasFocus()) return false
+                val target = swipeTarget()
+                if (target.visibility != View.VISIBLE) return false
+                val r = android.graphics.Rect()
+                if (!target.getGlobalVisibleRect(r)) return false
+                if (r.contains(ev.rawX.toInt(), ev.rawY.toInt())) {
+                    swipeTracking = true
+                    swipeDownX = ev.rawX
+                    swipeDownY = ev.rawY
+                }
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!swipeTracking) return false
+                val dx = ev.rawX - swipeDownX
+                val dy = ev.rawY - swipeDownY
+                if (swipeClaim == 0) {
+                    val slop = dp(24)
+                    swipeClaim = when {
+                        abs(dx) > slop && abs(dx) > abs(dy) * 1.5f && tabs.size > 1 -> 1
+                        binding.bottomBar != null && -dy > slop && abs(dy) > abs(dx) * 1.5f -> 2
+                        else -> 0
+                    }
+                    if (swipeClaim != 0) {
+                        // Stop the button/field under the finger from acting on this touch.
+                        val cancel = MotionEvent.obtain(ev)
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        super.dispatchTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                }
+                if (swipeClaim == 1) binding.webContainer.translationX = dx * 0.25f
+                return swipeClaim != 0
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!swipeTracking) return false
+                swipeTracking = false
+                val claim = swipeClaim
+                swipeClaim = 0
+                if (claim == 0) return false
+                val dx = ev.rawX - swipeDownX
+                val dy = ev.rawY - swipeDownY
+                val done = ev.actionMasked == MotionEvent.ACTION_UP
+                if (claim == 1) {
+                    val step = if (dx < 0) 1 else -1
+                    val next = currentIndex + step
+                    if (done && abs(dx) > dp(64) && next in tabs.indices) {
+                        selectTab(next)
+                        binding.webContainer.translationX = -step * binding.webContainer.width * 0.3f
+                        binding.webContainer.alpha = 0.4f
+                    }
+                    binding.webContainer.animate().translationX(0f).alpha(1f).setDuration(180).start()
+                } else if (claim == 2 && done && -dy > dp(48)) {
+                    showTabSwitcher()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Long-press Back/Forward: this tab's history, newest first. */
+    private fun showTabHistory() {
+        val web = currentTab.webView
+        val list = web.copyBackForwardList()
+        if (list.size <= 1) return
+        val sheet = BottomSheetDialog(this)
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(16))
+        }
+        container.addView(TextView(this).apply {
+            text = getString(R.string.tab_history)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+            setPadding(dp(24), dp(12), dp(24), dp(8))
+        })
+        val current = list.currentIndex
+        for (i in list.size - 1 downTo 0) {
+            val item = list.getItemAtIndex(i)
+            val row = layoutInflater.inflate(R.layout.item_history_page, container, false)
+            row.findViewById<TextView>(R.id.pageHistoryTitle).apply {
+                text = item.title?.takeIf { it.isNotBlank() } ?: item.url
+                if (i == current) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            row.findViewById<TextView>(R.id.pageHistorySubtitle).text =
+                Uri.parse(item.url).host ?: item.url
+            item.favicon?.let { row.findViewById<android.widget.ImageView>(R.id.pageHistoryFavicon).setImageBitmap(it) }
+            row.findViewById<View>(R.id.pageHistoryDelete).visibility = View.GONE
+            if (i == current) {
+                row.setBackgroundColor(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        row, com.google.android.material.R.attr.colorSecondaryContainer
+                    )
+                )
+            }
+            row.setOnClickListener {
+                sheet.dismiss()
+                leaveStartPage()
+                if (i != current) web.goBackOrForward(i - current)
+            }
+            container.addView(row)
+        }
+        sheet.setContentView(androidx.core.widget.NestedScrollView(this).apply { addView(container) })
+        sheet.show()
+    }
+
+    /** Long-press the tabs button: quick tab actions. */
+    private fun showTabActions(anchor: View) {
+        val menu = androidx.appcompat.widget.PopupMenu(this, anchor)
+        menu.menu.add(0, 1, 0, R.string.menu_new_tab)
+        menu.menu.add(0, 2, 1, R.string.new_incognito_tab)
+        menu.menu.add(0, 3, 2, R.string.close_tab)
+        menu.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> openNewTab(false)
+                2 -> openNewTab(true)
+                3 -> closeTab(currentIndex)
+            }
+            true
+        }
+        menu.show()
+    }
+
+    /** Long-press the address bar (while not editing): copy or paste-and-go. */
+    private fun showAddressActions() {
+        val clip = (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+        val pasted = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
+            ?.toString()?.trim().orEmpty()
+        val url = currentTab.url.takeIf { !currentTab.showingStart && it.isNotBlank() }
+        if (url == null && pasted.isEmpty()) return
+        val menu = androidx.appcompat.widget.PopupMenu(this, binding.urlPill)
+        if (url != null) menu.menu.add(0, 1, 0, R.string.copy_link)
+        if (pasted.isNotEmpty()) menu.menu.add(0, 2, 1, R.string.paste_and_go)
+        menu.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> url?.let { u -> copyText(u, R.string.link_copied) }
+                2 -> navigate(pasted)
+            }
+            true
+        }
+        menu.show()
+    }
 
     private fun showTabSwitcher() {
         val sheet = android.app.Dialog(this, R.style.Theme_VideoDownloader_FullScreenDialog)
@@ -1813,6 +2010,9 @@ class MainActivity : AppCompatActivity() {
     private fun applySettings() {
         val p = prefs()
         adBlockEnabled = p.getBoolean("adblock", true)
+        gestureSwipe = p.getBoolean("gesture_toolbar_swipe", true)
+        gestureHold = p.getBoolean("gesture_long_press", true)
+        gestureVideo = p.getBoolean("gesture_video", true)
         minSizeBytes = p.getLong("min_size", 0L)
         searchEngine = p.getString("search_engine", "google") ?: "google"
         val zoom = p.getInt("text_zoom", 100)

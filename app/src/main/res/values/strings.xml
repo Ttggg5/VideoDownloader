@@ -186,4 +186,17 @@
     <string name="home">Home</string>
     <string name="add_to_speed_dial">Add to speed dial</string>
     <string name="added_to_speed_dial">Added to speed dial</string>
+    <string name="section_gestures">Gestures</string>
+    <string name="gesture_swipe">Toolbar swipes</string>
+    <string name="gesture_swipe_hint">Swipe the toolbar left or right to switch tabs, up to see all tabs</string>
+    <string name="gesture_hold">Long-press shortcuts</string>
+    <string name="gesture_hold_hint">Hold Back or Forward for history, Tabs for tab actions, the address bar to copy or paste</string>
+    <string name="gesture_video">Full-screen video gestures</string>
+    <string name="gesture_video_hint">Swipe on the left for brightness, on the right for volume; double-tap a side to skip 10 s</string>
+    <string name="tab_history">History in this tab</string>
+    <string name="paste_and_go">Paste and go</string>
+    <string name="brightness_value">Brightness %1$d%%</string>
+    <string name="volume_value">Volume %1$d%%</string>
+    <string name="seek_back">−10 s</string>
+    <string name="seek_forward">+10 s</string>
 </resources>
