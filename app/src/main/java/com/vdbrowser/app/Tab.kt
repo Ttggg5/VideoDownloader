@@ -22,6 +22,14 @@ class Tab(val webView: WebView) {
     /** Last finger-down position on the page, in view pixels. */
     var lastTouchX: Float = 0f
     var lastTouchY: Float = 0f
-    /** Set while a freshly opened pop-up hasn't reached a real page yet. */
-    var popupOpener: Tab? = null
+    /** Set while a new pop-up window is kept off-screen, before it's allowed or blocked. */
+    var popupProbe: PopupProbe? = null
+    fun isProbe() = popupProbe != null
 }
+
+/** What the user tapped when a page opened a new window. */
+data class PopupProbe(
+    val tappedHref: String?,
+    val tappedImageLink: Boolean,
+    val openerHost: String?
+)

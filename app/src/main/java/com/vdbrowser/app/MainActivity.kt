@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.view.WindowManager
 import android.graphics.Bitmap
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -497,31 +498,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Silently close a pop-up tab that went to an ad, returning to its opener. */
-    private fun discardPopupTab(tab: Tab) {
-        val opener = tab.popupOpener
-        tab.popupOpener = null
-        binding.root.post {
-            val index = tabs.indexOf(tab)
-            if (index < 0) return@post
-            tabs.removeAt(index)
-            (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
-            if (tabs.isEmpty()) {
-                openNewTab()
-            } else {
-                val openerIndex = opener?.let { tabs.indexOf(it) } ?: -1
-                val target = when {
-                    openerIndex >= 0 -> openerIndex
-                    index < currentIndex -> currentIndex - 1
-                    else -> currentIndex.coerceAtMost(tabs.size - 1)
-                }
-                currentIndex = currentIndex.coerceAtMost(tabs.size - 1)
-                selectTab(target)
-            }
-            tab.webView.destroy()
-            Toast.makeText(this, R.string.ad_blocked_popup, Toast.LENGTH_SHORT).show()
+    /**
+     * Decide what a pop-up probe (a new window kept off-screen) does once its
+     * first real URL is known. Returns true if the probe was handled (blocked).
+     */
+    private fun resolveProbe(tab: Tab, url: String?): Boolean {
+        val probe = tab.popupProbe ?: return false
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return false
+        tab.popupProbe = null
+        val host = hostOf(url)
+        val allowed = !AdBlocker.isAdHost(url) && when {
+            probe.tappedHref != null ->
+                url == probe.tappedHref || (host != null && host == hostOf(probe.tappedHref))
+            probe.tappedImageLink -> host != null && host == probe.openerHost
+            else -> false
         }
+        if (allowed) {
+            binding.root.post { addTabAndSelect(tab) }
+            return false
+        }
+        tab.webView.stopLoading()
+        binding.root.post { tab.webView.destroy() }
+        if (!AdBlocker.isAdHost(url)) {
+            snack(null, getString(R.string.popup_blocked), R.string.open) {
+                addTabAndSelect(createTab(url, tab.incognito))
+            }
+        }
+        return true
     }
+
+    private fun hostOf(url: String): String? =
+        runCatching { Uri.parse(url).host }.getOrNull()?.lowercase()?.removePrefix("www.")
 
     /**
      * Close a tab with an Undo snackbar. The WebView is only destroyed once the
@@ -880,25 +887,20 @@ class MainActivity : AppCompatActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val target = request?.url?.toString() ?: return false
-                if (!adBlockEnabled || !AdBlocker.isAdHost(target)) {
-                    if (request.isForMainFrame && !target.startsWith("about:")) tab.popupOpener = null
-                    return false
+                if (tab.isProbe() && request.isForMainFrame) {
+                    if (resolveProbe(tab, target)) return true
+                    if (tab.isProbe()) return false
                 }
-                if (tab.popupOpener != null) {
-                    discardPopupTab(tab)
-                } else {
-                    Toast.makeText(this@MainActivity, R.string.ad_blocked_redirect, Toast.LENGTH_SHORT).show()
-                }
+                if (!adBlockEnabled || !AdBlocker.isAdHost(target)) return false
+                Toast.makeText(this@MainActivity, R.string.ad_blocked_redirect, Toast.LENGTH_SHORT).show()
                 return true
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                if (adBlockEnabled && url != null && tab.popupOpener != null &&
-                    AdBlocker.isAdHost(url)
-                ) {
-                    discardPopupTab(tab)
-                    return
+                if (tab.isProbe()) {
+                    // Still undecided (e.g. about:blank) or just blocked: no UI updates.
+                    if (resolveProbe(tab, url) || tab.isProbe()) return
                 }
                 if (adBlockEnabled) view?.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
                 if (tab === currentTab) closeFindBar()
@@ -926,7 +928,7 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 tab.url = url ?: tab.url
                 if (adBlockEnabled) view?.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
-                if (url != null && !url.startsWith("about:")) tab.popupOpener = null
+                if (tab.isProbe()) return
                 injectScanner(view)
                 if (tab === currentTab) {
                     updateNavButtons()
@@ -994,12 +996,30 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 // Pop-ups the user didn't trigger are ads: block them.
                 if (adBlockEnabled && !isUserGesture) return false
-                // A link with target=_blank or window.open -> open in a new tab.
-                val newTab = createTab(null)
-                // Until it reaches a real page, close it if it turns out to be an ad.
-                if (adBlockEnabled) newTab.popupOpener = tab
-                addTabAndSelect(newTab)
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val newTab = createTab(null, tab.incognito)
+                if (adBlockEnabled) {
+                    // Keep it off-screen until its destination shows whether the
+                    // user asked for it (a tapped link) or a script opened an ad.
+                    val hit = view?.hitTestResult
+                    val href = hit?.extra?.takeIf {
+                        hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE &&
+                            (it.startsWith("http://") || it.startsWith("https://"))
+                    }
+                    newTab.popupProbe = PopupProbe(
+                        tappedHref = href,
+                        tappedImageLink = hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
+                        openerHost = hostOf(tab.url)
+                    )
+                    binding.root.postDelayed({
+                        if (newTab.isProbe()) {
+                            newTab.popupProbe = null
+                            newTab.webView.destroy()
+                        }
+                    }, 10_000)
+                } else {
+                    addTabAndSelect(newTab)
+                }
                 transport.webView = newTab.webView
                 resultMsg.sendToTarget()
                 return true
