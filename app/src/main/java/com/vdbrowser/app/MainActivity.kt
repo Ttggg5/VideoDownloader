@@ -620,6 +620,19 @@ class MainActivity : AppCompatActivity() {
         val sheet = BottomSheetDialog(this)
         val content = layoutInflater.inflate(R.layout.sheet_link, null)
         sheet.setContentView(content)
+        // Always start at the top: keep focus on the scroll view (not a row it
+        // would scroll to), and re-anchor after the header grows, until the
+        // user scrolls it themselves.
+        val scroller = content as androidx.core.widget.NestedScrollView
+        scroller.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        scroller.isFocusableInTouchMode = true
+        scroller.requestFocus()
+        var userScrolled = false
+        scroller.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_MOVE) userScrolled = true
+            false
+        }
+        fun scrollTop() { if (!userScrolled) scroller.post { scroller.scrollTo(0, 0) } }
         fun row(id: Int) = content.findViewById<View>(id)
         fun action(id: Int, block: () -> Unit) = row(id).setOnClickListener { sheet.dismiss(); block() }
 
@@ -630,7 +643,7 @@ class MainActivity : AppCompatActivity() {
         if (image != null && isFetchable(image)) {
             content.findViewById<View>(R.id.linkIcon).visibility = View.GONE
             thumb.visibility = View.VISIBLE
-            loadImageThumb(image) { bmp -> if (bmp != null) thumb.setImageBitmap(bmp) }
+            loadImageThumb(image) { bmp -> if (bmp != null) { thumb.setImageBitmap(bmp); scrollTop() } }
         }
 
         // ---- Link actions
@@ -651,6 +664,7 @@ class MainActivity : AppCompatActivity() {
                     title.text = text
                     title.visibility = View.VISIBLE
                     row(R.id.linkCopyText).visibility = View.VISIBLE
+                    scrollTop()
                 }
             }
             action(R.id.linkOpenNewTab) { openInBackgroundTab(link) }
@@ -676,6 +690,9 @@ class MainActivity : AppCompatActivity() {
             action(R.id.imageCopy) { copyText(image, R.string.link_copied) }
             action(R.id.imageShare) { shareImage(image) }
         }
+        sheet.behavior.skipCollapsed = true
+        sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        sheet.setOnShowListener { scrollTop() }
         sheet.show()
     }
 
