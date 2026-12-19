@@ -616,14 +616,13 @@ class MainActivity : AppCompatActivity() {
      * Long-press menu for a link and/or an image. [link] is null for a plain
      * image; [image] is null for a text link.
      */
-    private fun showLinkMenu(link: String?, image: String?) {
-        val sheet = BottomSheetDialog(this)
-        val content = layoutInflater.inflate(R.layout.sheet_link, null)
-        sheet.setContentView(content)
-        // Always start at the top: keep focus on the scroll view (not a row it
-        // would scroll to), and re-anchor after the header grows, until the
-        // user scrolls it themselves.
-        val scroller = content as androidx.core.widget.NestedScrollView
+    /**
+     * Make a scrolling bottom sheet open fully expanded at its top: focus stays
+     * on the scroll view (not a row it would scroll to). Returns a function that
+     * re-anchors to the top after late content changes, until the user scrolls.
+     */
+    private fun openAtTop(sheet: BottomSheetDialog, content: View): () -> Unit {
+        val scroller = content as? androidx.core.widget.NestedScrollView ?: return {}
         scroller.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         scroller.isFocusableInTouchMode = true
         scroller.requestFocus()
@@ -632,7 +631,18 @@ class MainActivity : AppCompatActivity() {
             if (e.actionMasked == MotionEvent.ACTION_MOVE) userScrolled = true
             false
         }
-        fun scrollTop() { if (!userScrolled) scroller.post { scroller.scrollTo(0, 0) } }
+        val scrollTop = { if (!userScrolled) scroller.post { scroller.scrollTo(0, 0) } }
+        sheet.behavior.skipCollapsed = true
+        sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        sheet.setOnShowListener { scrollTop() }
+        return { scrollTop() }
+    }
+
+    private fun showLinkMenu(link: String?, image: String?) {
+        val sheet = BottomSheetDialog(this)
+        val content = layoutInflater.inflate(R.layout.sheet_link, null)
+        sheet.setContentView(content)
+        val scrollTop = openAtTop(sheet, content)
         fun row(id: Int) = content.findViewById<View>(id)
         fun action(id: Int, block: () -> Unit) = row(id).setOnClickListener { sheet.dismiss(); block() }
 
@@ -690,9 +700,6 @@ class MainActivity : AppCompatActivity() {
             action(R.id.imageCopy) { copyText(image, R.string.link_copied) }
             action(R.id.imageShare) { shareImage(image) }
         }
-        sheet.behavior.skipCollapsed = true
-        sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
-        sheet.setOnShowListener { scrollTop() }
         sheet.show()
     }
 
@@ -1891,6 +1898,7 @@ class MainActivity : AppCompatActivity() {
         val sheet = BottomSheetDialog(this)
         val content = layoutInflater.inflate(R.layout.sheet_menu, null)
         sheet.setContentView(content)
+        openAtTop(sheet, content)
 
         val hasPage = !currentTab.showingStart && currentTab.url.isNotBlank()
         content.findViewById<android.widget.ImageView>(R.id.menuBookmark).setImageResource(
