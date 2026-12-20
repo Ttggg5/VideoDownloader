@@ -510,12 +510,20 @@ class MainActivity : AppCompatActivity() {
     private fun resolveProbe(tab: Tab, url: String?): Boolean {
         val probe = tab.popupProbe ?: return false
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return false
-        tab.popupProbe = null
         val host = hostOf(url)
+        val sameSite = host != null && host == probe.openerHost
+        val toTappedLink = probe.tappedHref != null &&
+            (url == probe.tappedHref || (host != null && host == hostOf(probe.tappedHref)))
+        // A link to another site must also have been a real, visible link
+        // (not a transparent overlay covering the page); wait for the page's verdict.
+        if (toTappedLink && !sameSite && !AdBlocker.isAdHost(url) && probe.tapVerdict == null) {
+            probe.pendingUrl = url
+            return false
+        }
+        tab.popupProbe = null
         val allowed = !AdBlocker.isAdHost(url) && when {
-            probe.tappedHref != null ->
-                url == probe.tappedHref || (host != null && host == hostOf(probe.tappedHref))
-            probe.tappedImageLink -> host != null && host == probe.openerHost
+            toTappedLink -> sameSite || probe.tapVerdict != "overlay"
+            probe.tappedImageLink -> sameSite && probe.tapVerdict != "overlay"
             else -> false
         }
         if (allowed) {
@@ -925,9 +933,20 @@ class MainActivity : AppCompatActivity() {
                     if (resolveProbe(tab, target)) return true
                     if (tab.isProbe()) return false
                 }
-                if (!adBlockEnabled || !AdBlocker.isAdHost(target)) return false
-                Toast.makeText(this@MainActivity, R.string.ad_blocked_redirect, Toast.LENGTH_SHORT).show()
-                return true
+                if (!adBlockEnabled) return false
+                if (AdBlocker.isAdHost(target)) {
+                    Toast.makeText(this@MainActivity, R.string.ad_blocked_redirect, Toast.LENGTH_SHORT).show()
+                    return true
+                }
+                // "Tab-under": right after a pop-up, the page sends itself to another site.
+                if (request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
+                    System.currentTimeMillis() < tab.redirectGuardUntil &&
+                    hostOf(target) != hostOf(tab.url)
+                ) {
+                    Toast.makeText(this@MainActivity, R.string.ad_blocked_redirect, Toast.LENGTH_SHORT).show()
+                    return true
+                }
+                return false
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -936,7 +955,10 @@ class MainActivity : AppCompatActivity() {
                     // Still undecided (e.g. about:blank) or just blocked: no UI updates.
                     if (resolveProbe(tab, url) || tab.isProbe()) return
                 }
-                if (adBlockEnabled) view?.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
+                if (adBlockEnabled) {
+                    view?.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
+                    view?.evaluateJavascript(AdBlocker.TAP_GUARD_JS, null)
+                }
                 if (tab === currentTab) closeFindBar()
                 val hadPage = tab.url.isNotBlank()
                 tab.sniffer.clear()
@@ -961,7 +983,10 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 tab.url = url ?: tab.url
-                if (adBlockEnabled) view?.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
+                if (adBlockEnabled) {
+                    view?.evaluateJavascript(AdBlocker.COSMETIC_JS, null)
+                    view?.evaluateJavascript(AdBlocker.TAP_GUARD_JS, null)
+                }
                 if (tab.isProbe()) return
                 injectScanner(view)
                 if (tab === currentTab) {
@@ -1040,11 +1065,21 @@ class MainActivity : AppCompatActivity() {
                         hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE &&
                             (it.startsWith("http://") || it.startsWith("https://"))
                     }
-                    newTab.popupProbe = PopupProbe(
+                    val probe = PopupProbe(
                         tappedHref = href,
                         tappedImageLink = hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
                         openerHost = hostOf(tab.url)
                     )
+                    newTab.popupProbe = probe
+                    // Pop-unders often send this page to an ad right after opening the window.
+                    tab.redirectGuardUntil = System.currentTimeMillis() + 4000
+                    view?.evaluateJavascript(AdBlocker.LAST_TAP_JS) { result ->
+                        val verdict = runCatching { org.json.JSONTokener(result).nextValue() as? String }
+                            .getOrNull() ?: "unknown"
+                        probe.tapVerdict = verdict
+                        val pending = probe.pendingUrl
+                        if (pending != null && newTab.popupProbe === probe) resolveProbe(newTab, pending)
+                    }
                     binding.root.postDelayed({
                         if (newTab.isProbe()) {
                             newTab.popupProbe = null

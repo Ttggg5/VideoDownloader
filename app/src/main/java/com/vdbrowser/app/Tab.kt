@@ -25,11 +25,18 @@ class Tab(val webView: WebView) {
     /** Set while a new pop-up window is kept off-screen, before it's allowed or blocked. */
     var popupProbe: PopupProbe? = null
     fun isProbe() = popupProbe != null
+    /** Until this time, cross-site redirects of this page without a tap are blocked. */
+    var redirectGuardUntil: Long = 0L
 }
 
 /** What the user tapped when a page opened a new window. */
-data class PopupProbe(
+class PopupProbe(
     val tappedHref: String?,
     val tappedImageLink: Boolean,
     val openerHost: String?
-)
+) {
+    /** Page's own verdict on the tapped link: "ok", "overlay", "none"; null while pending. */
+    var tapVerdict: String? = null
+    /** First real URL, held while the verdict is still pending. */
+    var pendingUrl: String? = null
+}

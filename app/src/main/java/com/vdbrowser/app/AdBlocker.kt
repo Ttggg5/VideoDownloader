@@ -174,6 +174,50 @@ object AdBlocker {
         """.trimIndent()
     }
 
+    /**
+     * Records, before the page's own handlers run, whether each tap landed on
+     * a real link or on an invisible / page-covering link overlay (a common
+     * pop-up ad trick, especially on desktop-style pages served to tablets).
+     */
+    val TAP_GUARD_JS: String = """
+        (function(){
+          if (window.__vdTapGuard) return;
+          window.__vdTapGuard = true;
+          function judge(t){
+            try {
+              var a = t && t.closest ? t.closest('a[href]') : null;
+              if (!a) return 'none';
+              var r = a.getBoundingClientRect();
+              var vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+              var w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+              var h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+              var cs = getComputedStyle(a);
+              var op = 1, n = a;
+              for (var i = 0; n && n.nodeType === 1 && i < 8; i++, n = n.parentElement) {
+                op *= parseFloat(getComputedStyle(n).opacity || '1');
+              }
+              var hasContent = (a.innerText || '').trim().length > 0 ||
+                a.querySelector('img,svg,video,picture,canvas') ||
+                (cs.backgroundImage && cs.backgroundImage !== 'none');
+              var floating = cs.position === 'fixed' || cs.position === 'absolute';
+              var z = parseInt(cs.zIndex) || 0;
+              if (op < 0.1) return 'overlay';
+              if (w * h > vw * vh * 0.4 && (!hasContent || (floating && z >= 100))) return 'overlay';
+              if (!hasContent && floating && w * h > 0) return 'overlay';
+              return 'ok';
+            } catch (e) { return 'ok'; }
+          }
+          function rec(ev){ window.__vdLastTap = { t: Date.now(), v: judge(ev.target) }; }
+          ['touchstart','pointerdown','mousedown','click'].forEach(function(type){
+            window.addEventListener(type, rec, {capture: true, passive: true});
+          });
+        })();
+    """.trimIndent()
+
+    /** Reads the verdict of the most recent tap (within 3 s). */
+    const val LAST_TAP_JS =
+        "(function(){var t=window.__vdLastTap;return t&&(Date.now()-t.t<3000)?t.v:'unknown';})()"
+
     // --------------------------------------------------------------- internals
 
     private fun loadFromCache(file: File) {
