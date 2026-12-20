@@ -621,17 +621,22 @@ class MainActivity : AppCompatActivity() {
      * on the scroll view (not a row it would scroll to). Returns a function that
      * re-anchors to the top after late content changes, until the user scrolls.
      */
-    private fun openAtTop(sheet: BottomSheetDialog, content: View): () -> Unit {
-        val scroller = content as? androidx.core.widget.NestedScrollView ?: return {}
-        scroller.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
-        scroller.isFocusableInTouchMode = true
-        scroller.requestFocus()
+    private fun openAtTop(sheet: BottomSheetDialog, scroller: View): () -> Unit {
+        (scroller as? ViewGroup)?.let {
+            it.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            it.isFocusableInTouchMode = true
+            it.requestFocus()
+        }
         var userScrolled = false
         scroller.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_MOVE) userScrolled = true
             false
         }
-        val scrollTop = { if (!userScrolled) scroller.post { scroller.scrollTo(0, 0) } }
+        val scrollTop = {
+            if (!userScrolled) scroller.post {
+                if (scroller is RecyclerView) scroller.scrollToPosition(0) else scroller.scrollTo(0, 0)
+            }
+        }
         sheet.behavior.skipCollapsed = true
         sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
         sheet.setOnShowListener { scrollTop() }
@@ -1418,6 +1423,7 @@ class MainActivity : AppCompatActivity() {
         sheet.setContentView(content)
 
         val recycler = content.findViewById<RecyclerView>(R.id.mediaList)
+        val scrollTop = openAtTop(sheet, recycler)
         val empty = content.findViewById<View>(R.id.emptyView)
         val loading = content.findViewById<View>(R.id.mediaLoading)
         content.findViewById<TextView>(R.id.sheetTitle).text = getString(R.string.detected_media_title)
@@ -1462,6 +1468,7 @@ class MainActivity : AppCompatActivity() {
             val poll = object : Runnable {
                 override fun run() {
                     adapter.notifyDataSetChanged()
+                    scrollTop()
                     if (currentTab.sniffer.hasPendingSizes()) {
                         loading.visibility = View.VISIBLE
                         handler.postDelayed(this, 400)
